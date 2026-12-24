@@ -62,7 +62,7 @@ function highlightPipeline(outcome) {
 
   if (outcome === 'SUCCESS_FALLBACK') {
     el('node-circuit').classList.add('active-warn');
-    label.textContent = 'Stage 05 Resilience: Primary failed/OPEN → Seamlessly routed to Anthropic Failover';
+    label.textContent = 'Stage 05 Resilience: Primary failed/OPEN → Seamlessly routed to Gemini 3.5 Flash-Lite Failover';
   } else if (outcome === 'SUCCESS_PRIMARY') {
     el('node-circuit').classList.add('active-good');
     label.textContent = 'Completed via Stage 05: Primary Upstream healthy & cached for future hits';
@@ -83,7 +83,7 @@ function renderControlPlane(snapshot) {
     if (snapshot.gemini.live) {
       gDot.style.background = '#10b981';
       gDot.style.boxShadow = '0 0 8px #10b981';
-      gTxt.textContent = `Live Gemini (${snapshot.gemini.maskedKey})`;
+      gTxt.textContent = `Live Gemini 3.5 (${snapshot.gemini.maskedKey})`;
     } else {
       gDot.style.background = '#f59e0b';
       gDot.style.boxShadow = '0 0 8px #f59e0b';
@@ -366,14 +366,19 @@ async function runChaosScenario(name) {
       }
       if (lastRes) renderPlaygroundResponse(lastRes);
       banner.textContent =
-        'Outage Absorbed: Primary Circuit tripped to OPEN after 3 failures; 100% of traffic succeeded via Gemini 2.5 Flash-Lite Failover! (Click "Outage Active" card to heal primary).';
+        'Outage Absorbed: Primary Circuit tripped to OPEN after 3 failures; 100% of traffic succeeded via Gemini 3.5 Flash-Lite Failover! (Click "Outage Active" card to heal primary).';
     } else if (name === 'ratelimit') {
       banner.textContent =
         'Firing 9 concurrent requests from tenant "startup-free" (Burst Capacity = 5 tokens)...';
-      const batch = Array.from({ length: 9 }, (_, idx) =>
+      // Warm cache entry via analytics-batch so the 5 allowed burst requests complete instantaneously without burning live LLM quota
+      await sendGatewayRequest({
+        tenantId: 'analytics-batch',
+        prompt: 'Burst traffic rate-limit probe payload',
+      });
+      const batch = Array.from({ length: 9 }, () =>
         sendGatewayRequest({
           tenantId: 'startup-free',
-          prompt: `Burst traffic probe request #${idx + 1}`,
+          prompt: 'Burst traffic rate-limit probe payload',
         })
       );
       const results = await Promise.all(batch);
@@ -382,19 +387,19 @@ async function runChaosScenario(name) {
       banner.textContent = `Token-Bucket Defense Verified: ${results.length - throttled.length} burst requests allowed, ${throttled.length} excess requests rejected in <1ms with HTTP 429 & Retry-After header.`;
     } else if (name === 'budget') {
       banner.textContent =
-        'Configuring tight $0.01 daily FinOps cap on "startup-free" and simulating runaway uncached LLM loop...';
+        'Configuring tight $0.0005 daily FinOps cap on "startup-free" and simulating runaway uncached LLM loop...';
       await fetch('/api/tenants/startup-free', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           requestsPerMinute: 60,
           burstCapacity: 20,
-          dailyBudgetUsd: 0.01,
+          dailyBudgetUsd: 0.0005,
         }),
       });
 
       let blockedRes = null;
-      for (let i = 1; i <= 6; i++) {
+      for (let i = 1; i <= 4; i++) {
         const res = await sendGatewayRequest({
           tenantId: 'startup-free',
           prompt: `Runaway agent loop uncached prompt iteration ${Date.now()}_${i}`,
@@ -408,7 +413,7 @@ async function runChaosScenario(name) {
 
       if (blockedRes) renderPlaygroundResponse(blockedRes);
       banner.textContent =
-        'FinOps Budget Guard Verified: Runaway loop intercepted with HTTP 402 BUDGET_EXCEEDED the instant spend crossed $0.01 (while cached hits remain free).';
+        'FinOps Budget Guard Verified: Runaway loop intercepted with HTTP 402 BUDGET_EXCEEDED the instant spend crossed $0.0005 (while cached hits remain free).';
     }
   } finally {
     buttons.forEach((b) => (b.disabled = false));
@@ -493,7 +498,7 @@ document.addEventListener('DOMContentLoaded', () => {
       btn.textContent = 'Verifying...';
       fb.classList.remove('hidden');
       fb.style.color = '#bae6fd';
-      fb.textContent = 'Verifying Gemini 2.5 API key with Google servers...';
+      fb.textContent = 'Verifying Gemini 3.5 API key with Google servers...';
       try {
         const res = await fetch('/api/gemini-key', {
           method: 'POST',
@@ -507,7 +512,7 @@ document.addEventListener('DOMContentLoaded', () => {
           return;
         }
         fb.style.color = '#6ee7b7';
-        fb.textContent = `✓ Live Google Gemini 2.5 Connected (${data.maskedKey})!`;
+        fb.textContent = `✓ Live Google Gemini 3.5 Connected (${data.maskedKey})!`;
         el('inputGeminiKey').value = '';
         renderControlPlane(data.state);
         setTimeout(() => el('keyDrawer').classList.add('hidden'), 1800);

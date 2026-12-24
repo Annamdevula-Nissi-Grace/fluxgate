@@ -1,8 +1,8 @@
 # FluxGate + OpsPulse — Real-Time Enterprise AI Resilience Gateway & SRE Incident Platform
 
 An end-to-end production system combining:
-1. **FluxGate (`/`)** — A zero-dependency TypeScript & SQLite (`WAL`) **AI & API Resilience Gateway** implementing **Token-Bucket Rate Limiting**, **Two-Tier Exact + 256-dim Semantic Vector Caching**, **3-State Circuit Breaking with Real-Time Multi-Model Failover (`gemini-2.5-flash` → `gemini-2.5-flash-lite`)**, and **FinOps Daily Spend Guardrails**.
-2. **OpsPulse (`/app`)** — A real B2B **Enterprise SRE Incident Triage & Escalation Command Center** built *on top of FluxGate* and **Live Google Gemini 2.5**. Engineers and Support teams ingest live production stack traces and customer outage tickets to generate structured Root-Cause Analysis (RCA), CLI/SQL Remediation Runbooks, Customer Status Updates, and Blameless Postmortems—while FluxGate deduplicates storm alerts in `<2ms` at `$0.00` token cost and fails over seamlessly during model brownouts.
+1. **FluxGate (`/`)** — A zero-dependency TypeScript & SQLite (`WAL`) **AI & API Resilience Gateway** implementing **Token-Bucket Rate Limiting**, **Two-Tier Exact + 256-dim Semantic Vector Caching**, **3-State Circuit Breaking with Real-Time Multi-Model Failover (`gemini-3.5-flash` → `gemini-3.5-flash-lite`)**, and **FinOps Daily Spend Guardrails**.
+2. **OpsPulse (`/app`)** — A real B2B **Enterprise SRE Incident Triage & Escalation Command Center** built *on top of FluxGate* and **Live Google Gemini 3.5**. Engineers and Support teams ingest live production stack traces and customer outage tickets to generate structured Root-Cause Analysis (RCA), CLI/SQL Remediation Runbooks, Customer Status Updates, and Blameless Postmortems—while FluxGate deduplicates storm alerts in `<2ms` at `$0.00` token cost and fails over seamlessly during model brownouts.
 
 ---
 
@@ -27,8 +27,8 @@ flowchart LR
     Cache -- "Miss" --> Budget["03. FinOps Guard\n(Daily SQLite Spend Cap)"]
     Budget -- "402 Cap Reached" --> Ops
     Budget -- "Within Cap" --> CB["04. Circuit Breaker FSM\n(CLOSED / OPEN / HALF_OPEN)"]
-    CB -- "Primary Healthy" --> G1["Google Gemini 2.5 Flash\n(Live REST v1beta)"]
-    CB -- "Primary OPEN / 503" --> G2["Google Gemini 2.5 Flash-Lite\n(Live Failover Model)"]
+    CB -- "Primary Healthy" --> G1["Google Gemini 3.5 Flash\n(Live REST v1beta)"]
+    CB -- "Primary OPEN / 503" --> G2["Google Gemini 3.5 Flash-Lite\n(Live Failover Model)"]
     G1 --> DB[("SQLite WAL\nIncidents + Telemetry + SSE")]
     G2 --> DB
 ```
@@ -73,7 +73,7 @@ npm start
 
 ## Ready-to-Use Resume Bullet Points (SWE Intern)
 
-- **FluxGate & OpsPulse — Real-Time AI Resilience Gateway & SRE Incident Triage Platform (TypeScript, Node.js, Google Gemini 2.5 API, SQLite WAL, SSE)**
-  - Built an enterprise SRE incident triage & runbook automation platform (**OpsPulse**) powered by **Google Gemini 2.5** and protected by a custom multi-tenant AI Gateway (**FluxGate**) enforcing Token-Bucket rate limiting and daily FinOps spend caps.
-  - Engineered an instruction-decoupled **Two-Tier Exact & 256-dim Cosine Semantic Cache** with LRU/TTL eviction to deduplicate paraphrased production alert storms, slashing repeat incident triage latency from `~1,400ms` to `<2ms` and reducing duplicate LLM token spend to `$0`.
-  - Implemented a **3-State Circuit Breaker (`CLOSED`/`OPEN`/`HALF_OPEN`)** with automatic live failover from `gemini-2.5-flash` to `gemini-2.5-flash-lite` and real-time **Server-Sent Events (SSE)** observability across `p50`/`p95` latencies, verified by automated unit and HTTP integration tests in GitHub Actions CI.
+- **FluxGate & OpsPulse — Real-Time AI Resilience Gateway & SRE Incident Triage Platform (TypeScript, Node.js, Google Gemini 3.5 API, SQLite WAL, SSE)**
+  - Built an enterprise SRE incident triage & runbook automation platform (**OpsPulse**) powered by **Google Gemini 3.5** and protected by a custom multi-tenant AI Gateway (**FluxGate**) enforcing Token-Bucket rate limiting and daily FinOps spend caps.
+  - Engineered an instruction-decoupled **Two-Tier Exact & 256-dim Cosine Semantic Cache** with LRU/TTL eviction to deduplicate paraphrased production alert storms, slashing repeat incident triage latency from `~4,900ms` to `<2ms` and reducing duplicate LLM token spend to `$0`.
+  - Implemented a **3-State Circuit Breaker (`CLOSED`/`OPEN`/`HALF_OPEN`)** with automatic live failover from `gemini-3.5-flash` to `gemini-3.5-flash-lite` and real-time **Server-Sent Events (SSE)** observability across `p50`/`p95` latencies, verified by automated unit and HTTP integration tests in GitHub Actions CI.

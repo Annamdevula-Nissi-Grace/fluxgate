@@ -149,7 +149,7 @@ function renderSelectedIncident() {
       <div class="empty-detail">
         <div class="empty-icon">🛡️</div>
         <h3>OpsPulse Incident Command Center</h3>
-        <p>Select or create an incident to view live Google Gemini 2.5 root-cause analysis, remediation runbooks, and FluxGate telemetry.</p>
+        <p>Select or create an incident to view live Google Gemini 3.5 root-cause analysis, remediation runbooks, and FluxGate telemetry.</p>
       </div>
     `;
     return;
@@ -183,8 +183,9 @@ function renderSelectedIncident() {
         <h2>${escapeHtml(inc.title)}</h2>
       </div>
       <div class="lifecycle-btns">
-        <button class="btn btn-xs" data-next-status="MITIGATED">Mark Mitigated</button>
-        <button class="btn btn-xs" data-next-status="RESOLVED">Resolve Incident</button>
+        ${inc.status !== 'OPEN' ? '<button class="btn btn-xs" data-next-status="OPEN">Re-open</button>' : ''}
+        ${inc.status !== 'MITIGATED' ? '<button class="btn btn-xs" data-next-status="MITIGATED">Mark Mitigated</button>' : ''}
+        ${inc.status !== 'RESOLVED' ? '<button class="btn btn-xs" data-next-status="RESOLVED">Resolve Incident</button>' : ''}
         <button class="btn btn-primary btn-xs" id="btnGenPostmortem">✨ Generate AI Postmortem</button>
       </div>
     </div>
@@ -387,7 +388,7 @@ document.addEventListener('DOMContentLoaded', () => {
     btn.textContent = 'Verifying with Google...';
     fb.classList.remove('hidden');
     fb.style.color = '#bae6fd';
-    fb.textContent = 'Contacting generativelanguage.googleapis.com to validate Gemini 2.5 access...';
+    fb.textContent = 'Contacting generativelanguage.googleapis.com to validate Gemini 3.5 access...';
 
     try {
       const res = await fetch('/api/gemini-key', {
@@ -402,7 +403,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
       fb.style.color = '#6ee7b7';
-      fb.textContent = `✓ Live Google Gemini 2.5 Activated (${data.maskedKey})! Saved locally to gitignored .env. All new incidents now triage via real Gemini AI.`;
+      fb.textContent = `✓ Live Google Gemini 3.5 Activated (${data.maskedKey})! Saved locally to gitignored .env. All new incidents now triage via real Gemini AI.`;
       el('inputGeminiKey').value = '';
       renderTopGatewayShield(data.state);
       setTimeout(() => el('keyDrawer').classList.add('hidden'), 2200);
