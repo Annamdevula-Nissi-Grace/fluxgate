@@ -1,0 +1,26 @@
+{
+  "name": "fluxgate",
+  "version": "1.0.0",
+  "description": "High-resilience API & AI Gateway with Semantic Caching, Token-Bucket Rate Limiting, Circuit Breaking, Automatic Failover, and FinOps Telemetry.",
+  "type": "module",
+  "main": "src/server.ts",
+  "scripts": {
+    "start": "node --no-warnings src/server.ts",
+    "dev": "node --no-warnings --watch src/server.ts",
+    "test": "node --no-warnings --test tests/*.test.ts"
+  },
+  "keywords": [
+    "api-gateway",
+    "ai-gateway",
+    "rate-limiter",
+    "circuit-breaker",
+    "semantic-cache",
+    "finops",
+    "resilience",
+    "typescript"
+  ],
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "license": "MIT"
+}

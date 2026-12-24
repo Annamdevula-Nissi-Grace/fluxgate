@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FluxGate — Resilient API & AI FinOps Gateway</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-mark">FG</div>
+      <div>
+        <h1>FluxGate <span class="badge-version">v1.0</span></h1>
+        <p class="subtitle">Resilient API &amp; AI FinOps Gateway · Semantic Cache · Circuit Breaker · Token Bucket</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="sseStatus" class="status-pill connected">
+        <span class="dot"></span> Live SSE Connected
+      </span>
+      <button id="btnFlushCache" class="btn btn-ghost" title="Clear cached responses">Flush Cache</button>
+      <button id="btnResetAll" class="btn btn-danger-outline" title="Reset logs, circuits, and buckets">Reset Telemetry</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Live Request Pipeline Architecture Strip -->
+    <section class="pipeline-card">
+      <div class="pipeline-header">
+        <span class="section-eyebrow">ACTIVE DATA-PLANE PIPELINE</span>
+        <span id="lastFlowLabel" class="flow-hint">Ready — run a Chaos Lab scenario or send a request below</span>
+      </div>
+      <div class="pipeline-nodes">
+        <div class="p-node" id="node-client">
+          <span class="p-step">01</span>
+          <strong>Client / SDK</strong>
+          <small>REST &amp; OpenAI /v1</small>
+        </div>
+        <div class="p-arrow">→</div>
+        <div class="p-node" id="node-ratelimit">
+          <span class="p-step">02</span>
+          <strong>Token Bucket</strong>
+          <small>Per-Tenant Burst/RPM</small>
+        </div>
+        <div class="p-arrow">→</div>
+        <div class="p-node" id="node-cache">
+          <span class="p-step">03</span>
+          <strong>2-Tier Cache</strong>
+          <small>SHA-256 + Cosine Vec</small>
+        </div>
+        <div class="p-arrow">→</div>
+        <div class="p-node" id="node-budget">
+          <span class="p-step">04</span>
+          <strong>FinOps Guard</strong>
+          <small>Daily Spend Cap</small>
+        </div>
+        <div class="p-arrow">→</div>
+        <div class="p-node" id="node-circuit">
+          <span class="p-step">05</span>
+          <strong>Circuit Breaker</strong>
+          <small>Auto-Failover FSM</small>
+        </div>
+      </div>
+    </section>
+
+    <!-- 1-Click Interactive Chaos & Load Lab -->
+    <section class="chaos-bar">
+      <div class="chaos-info">
+        <h2>1-Click Chaos &amp; Resilience Lab</h2>
+        <p>Simulate real production traffic patterns and watch FluxGate absorb spikes, outages, and duplicate spend in real time.</p>
+      </div>
+      <div class="chaos-buttons">
+        <button class="btn btn-lab" data-scenario="semantic">
+          <span class="lab-title">1. Semantic Cache Benchmark</span>
+          <span class="lab-desc">Exact + paraphrased prompts → $0 &amp; &lt;3ms</span>
+        </button>
+        <button class="btn btn-lab" data-scenario="failover">
+          <span class="lab-title">2. Primary Outage &amp; Failover</span>
+          <span class="lab-desc">Trips OpenAI circuit → routes to Anthropic</span>
+        </button>
+        <button class="btn btn-lab" data-scenario="ratelimit">
+          <span class="lab-title">3. Traffic Burst (HTTP 429)</span>
+          <span class="lab-desc">10 concurrent hits against 5-token burst</span>
+        </button>
+        <button class="btn btn-lab" data-scenario="budget">
+          <span class="lab-title">4. FinOps Budget Guard (HTTP 402)</span>
+          <span class="lab-desc">Halts runaway spend at tenant cap</span>
+        </button>
+      </div>
+      <div id="scenarioBanner" class="scenario-banner hidden"></div>
+    </section>
+
+    <!-- KPI Metrics Strip -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <span class="kpi-label">Total Gateway Requests</span>
+        <div class="kpi-value" id="kpiTotal">0</div>
+        <div class="kpi-sub" id="kpiCacheBreakdown">0 exact · 0 semantic hits</div>
+      </div>
+      <div class="kpi-card accent-green">
+        <span class="kpi-label">Cache Hit Rate &amp; FinOps Saved</span>
+        <div class="kpi-value"><span id="kpiHitRate">0%</span> <small id="kpiSavedUsd">$0.0000 saved</small></div>
+        <div class="kpi-sub" id="kpiSpendSub">Actual spend: $0.0000 (0% reduction)</div>
+      </div>
+      <div class="kpi-card accent-blue">
+        <span class="kpi-label">Gateway Latency (p50 / p95)</span>
+        <div class="kpi-value"><span id="kpiP50">0ms</span> <small>/ <span id="kpiP95">0ms</span></small></div>
+        <div class="kpi-sub" id="kpiLatencyCompare">Cache avg: 0ms vs Upstream: 0ms</div>
+      </div>
+      <div class="kpi-card accent-amber">
+        <span class="kpi-label">Resilience &amp; Protection Events</span>
+        <div class="kpi-value" id="kpiProtection">0</div>
+        <div class="kpi-sub" id="kpiProtectionSub">0 failovers · 0 throttled · 0 budget blocks</div>
+      </div>
+    </section>
+
+    <!-- Main Two-Column Grid -->
+    <div class="main-grid">
+      <!-- Left Column: Live Gateway Playground -->
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Interactive Gateway Playground</h2>
+            <p>Send live requests through <code>POST /v1/gateway/complete</code></p>
+          </div>
+        </div>
+
+        <div class="preset-chips">
+          <span class="chip-label">Quick prompts:</span>
+          <button class="chip" data-prompt="How do I reset my account password?">Reset password (Original)</button>
+          <button class="chip" data-prompt="Steps to reset password on my account">Reset password (Paraphrased)</button>
+          <button class="chip" data-prompt="How can we reduce Kubernetes cloud FinOps spend?">K8s FinOps cost</button>
+          <button class="chip" data-prompt="How to diagnose slow Postgres SQL p99 query latency?">Postgres p99 SQL</button>
+        </div>
+
+        <form id="playgroundForm" class="playground-form">
+          <div class="form-row">
+            <label>
+              Tenant Policy
+              <select id="inputTenant">
+                <option value="acme-prod">acme-prod (60 RPM · Burst 15 · $2.50/day)</option>
+                <option value="startup-free">startup-free (18 RPM · Burst 5 · $0.25/day)</option>
+                <option value="analytics-batch">analytics-batch (120 RPM · Burst 30 · $5.00/day)</option>
+              </select>
+            </label>
+            <label>
+              Target Model
+              <select id="inputModel">
+                <option value="gpt-4o">gpt-4o</option>
+                <option value="claude-3-7-sonnet">claude-3-7-sonnet</option>
+              </select>
+            </label>
+          </div>
+
+          <label>
+            Prompt / API Payload
+            <textarea id="inputPrompt" rows="3" required>How do I reset my account password?</textarea>
+          </label>
+
+          <div class="form-actions">
+            <label class="checkbox-label">
+              <input type="checkbox" id="inputBypassCache" />
+              Bypass Cache (force upstream call)
+            </label>
+            <button type="submit" id="btnSendRequest" class="btn btn-primary">Send Through Gateway →</button>
+          </div>
+        </form>
+
+        <div id="responseBox" class="response-box">
+          <div class="response-placeholder">
+            Response telemetry (provider, similarity score, latency, cost, and headers) will appear here.
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Circuit Breakers, Semantic Cache Config & Tenant Quotas -->
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Upstreams &amp; Circuit Breakers</h2>
+            <p>Toggle live provider outages to test FSM transitions &amp; instant failover</p>
+          </div>
+          <button id="btnResetCircuits" class="btn btn-xs">Reset Circuits</button>
+        </div>
+
+        <div id="providersContainer" class="providers-list"></div>
+
+        <div class="divider"></div>
+
+        <div class="cache-tuner">
+          <div class="tuner-header">
+            <div>
+              <strong>Semantic Cache Similarity Threshold</strong>
+              <p>Cosine similarity required for a Tier-2 vector hit</p>
+            </div>
+            <span id="thresholdBadge" class="mono-badge">0.76</span>
+          </div>
+          <input type="range" id="sliderThreshold" min="0.55" max="0.95" step="0.01" value="0.76" />
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="tenants-section">
+          <h3>Active Tenant Buckets &amp; FinOps Budgets</h3>
+          <div id="tenantsContainer" class="tenants-list"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Bottom Live Request Waterfall Log -->
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>Live Request Telemetry Stream</h2>
+          <p>Persisted in SQLite (WAL mode) and pushed over Server-Sent Events</p>
+        </div>
+        <span class="mono-badge" id="logCountBadge">0 events</span>
+      </div>
+
+      <div class="table-wrap">
+        <table class="telemetry-table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Req ID</th>
+              <th>Tenant</th>
+              <th>Prompt Preview</th>
+              <th>Outcome</th>
+              <th>Route / Provider</th>
+              <th>Similarity</th>
+              <th>Latency</th>
+              <th>Cost / Saved</th>
+            </tr>
+          </thead>
+          <tbody id="logsTableBody">
+            <tr>
+              <td colspan="9" class="empty-cell">No requests recorded yet. Click a Chaos Lab button above!</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
