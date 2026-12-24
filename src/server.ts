@@ -13,7 +13,7 @@ const server = createGatewayServer(engine);
 server.listen(PORT, HOST, () => {
   const key = getConfiguredGeminiKey();
   const modeLabel = key
-    ? `LIVE GOOGLE GEMINI 2.5 (${maskApiKey(key)})`
+    ? `LIVE GOOGLE GEMINI 3.5 (${maskApiKey(key)})`
     : 'SIMULATION (Paste GEMINI_API_KEY in Web UI or .env for Live Gemini)';
 
   console.log(`

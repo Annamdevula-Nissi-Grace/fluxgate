@@ -264,7 +264,7 @@ export function createGatewayServer(engine: FluxGateEngine): http.Server {
           tenantId,
           prompt: userParts.join('\n').trim(),
           systemInstruction: systemParts.length > 0 ? systemParts.join('\n') : undefined,
-          model: body.model ?? 'gemini-2.5-flash',
+          model: body.model ?? 'gemini-3.5-flash',
         });
 
         sendJson(

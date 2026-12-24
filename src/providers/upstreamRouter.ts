@@ -139,9 +139,9 @@ export class UpstreamProviderPool {
     const defaults: ProviderSimulationConfig[] = initialProviders ?? [
       {
         id: 'gemini-primary',
-        name: 'Google Gemini 2.5 Flash (Primary)',
+        name: 'Google Gemini 3.5 Flash (Primary)',
         role: 'primary',
-        geminiModel: 'gemini-2.5-flash',
+        geminiModel: 'gemini-3.5-flash',
         baseLatencyMs: 380,
         jitterMs: 140,
         failureRate: 0.0,
@@ -150,9 +150,9 @@ export class UpstreamProviderPool {
       },
       {
         id: 'gemini-fallback',
-        name: 'Google Gemini 2.5 Flash-Lite (Failover)',
+        name: 'Google Gemini 3.5 Flash-Lite (Failover)',
         role: 'fallback',
-        geminiModel: 'gemini-2.5-flash-lite',
+        geminiModel: 'gemini-3.5-flash-lite',
         baseLatencyMs: 260,
         jitterMs: 90,
         failureRate: 0.0,
@@ -265,6 +265,14 @@ export class UpstreamProviderPool {
         targetGeminiModel
       )}:generateContent`;
 
+      const generationConfig: Record<string, unknown> = {
+        temperature: 0.2,
+        ...(options?.responseMimeType ? { responseMimeType: options.responseMimeType } : {}),
+      };
+      if (targetGeminiModel === 'gemini-3.5-flash') {
+        generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+      }
+
       const geminiBody: Record<string, unknown> = {
         contents: [
           {
@@ -272,10 +280,7 @@ export class UpstreamProviderPool {
             parts: [{ text: prompt }],
           },
         ],
-        generationConfig: {
-          temperature: 0.2,
-          ...(options?.responseMimeType ? { responseMimeType: options.responseMimeType } : {}),
-        },
+        generationConfig,
       };
 
       if (options?.systemInstruction) {
@@ -291,7 +296,7 @@ export class UpstreamProviderPool {
           'x-goog-api-key': geminiKey,
         },
         body: JSON.stringify(geminiBody),
-        signal: AbortSignal.timeout(25_000),
+        signal: AbortSignal.timeout(45_000),
       });
 
       if (!response.ok) {
@@ -303,7 +308,7 @@ export class UpstreamProviderPool {
 
       const data = (await response.json()) as {
         candidates?: Array<{
-          content?: { parts?: Array<{ text?: string }> };
+          content?: { parts?: Array<{ text?: string; thought?: boolean }> };
         }>;
         usageMetadata?: {
           promptTokenCount?: number;
@@ -314,6 +319,7 @@ export class UpstreamProviderPool {
 
       const output =
         data.candidates?.[0]?.content?.parts
+          ?.filter((p) => !p.thought)
           ?.map((p) => p.text ?? '')
           .join('')
           .trim() || 'No content returned from Gemini.';
@@ -419,7 +425,7 @@ export class UpstreamProviderPool {
 export async function verifyGeminiApiKey(apiKey: string): Promise<{ valid: boolean; error?: string }> {
   try {
     const res = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash',
       {
         method: 'GET',
         headers: { 'x-goog-api-key': apiKey.trim() },

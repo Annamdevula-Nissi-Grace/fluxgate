@@ -135,7 +135,7 @@ export class OpsPulseService {
       prompt: semanticPrompt,
       systemInstruction: SRE_TRIAGE_SYSTEM_INSTRUCTION,
       responseMimeType: 'application/json',
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash',
       bypassCache: Boolean(input.bypassCache),
     });
 
@@ -259,7 +259,7 @@ Current Status: ${inc.status}`;
       prompt,
       systemInstruction: POSTMORTEM_SYSTEM_INSTRUCTION,
       responseMimeType: 'text/plain',
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash',
     });
 
     return {

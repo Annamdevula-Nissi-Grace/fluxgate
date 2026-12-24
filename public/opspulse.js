@@ -38,7 +38,7 @@ function gatewayBadge(meta) {
   if (meta.failoverUsed) {
     return `<span class="pill pill-fallback">🛡️ FAILOVER (${meta.liveMode ? 'LIVE FLASH-LITE' : 'SIM'}) · ${meta.latencyMs}ms</span>`;
   }
-  return `<span class="pill pill-primary">${meta.liveMode ? '🟢 LIVE GEMINI 2.5' : '🧪 SIMULATED'} · ${meta.latencyMs}ms</span>`;
+  return `<span class="pill pill-primary">${meta.liveMode ? '🟢 LIVE GEMINI 3.5' : '🧪 SIMULATED'} · ${meta.latencyMs}ms</span>`;
 }
 
 function renderTopGatewayShield(snapshot) {
@@ -51,7 +51,7 @@ function renderTopGatewayShield(snapshot) {
   if (snapshot.gemini?.live) {
     dot.style.background = '#10b981';
     dot.style.boxShadow = '0 0 8px #10b981';
-    txt.textContent = `Live Gemini 2.5 (${snapshot.gemini.maskedKey})`;
+    txt.textContent = `Live Gemini 3.5 (${snapshot.gemini.maskedKey})`;
   } else {
     dot.style.background = '#f59e0b';
     dot.style.boxShadow = '0 0 8px #f59e0b';
@@ -487,8 +487,8 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     showBanner(
       !isDown
-        ? 'Simulated Regional Outage on Primary (gemini-2.5-flash). Submit an uncached incident now to watch FluxGate automatically fail over to gemini-2.5-flash-lite!'
-        : 'Primary Gemini 2.5 Flash restored to healthy status.'
+        ? 'Simulated Regional Outage on Primary (gemini-3.5-flash). Submit an uncached incident now to watch FluxGate automatically fail over to gemini-3.5-flash-lite!'
+        : 'Primary Gemini 3.5 Flash restored to healthy status.'
     );
   });
 

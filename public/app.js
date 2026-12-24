@@ -349,7 +349,7 @@ async function runChaosScenario(name) {
     } else if (name === 'failover') {
       const primaryId = stateCache.state?.providers?.find((p) => p.role === 'primary')?.id || 'gemini-primary';
       banner.textContent =
-        'Forcing 503 Outage on Primary (gemini-2.5-flash) and sending 4 uncached requests to trip Circuit Breaker (CLOSED → OPEN) with seamless Failover to gemini-2.5-flash-lite...';
+        'Forcing 503 Outage on Primary (gemini-3.5-flash) and sending 4 uncached requests to trip Circuit Breaker (CLOSED → OPEN) with seamless Failover to gemini-3.5-flash-lite...';
       await fetch(`/api/providers/${encodeURIComponent(primaryId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },

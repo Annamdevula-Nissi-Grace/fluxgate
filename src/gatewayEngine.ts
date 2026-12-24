@@ -75,7 +75,7 @@ export class FluxGateEngine extends EventEmitter {
     const requestId = `fg_${crypto.randomUUID().slice(0, 12)}`;
     const tenantId = (req.tenantId || 'sre-oncall').trim();
     const prompt = (req.prompt || '').trim();
-    const requestedModel = (req.model || 'gemini-2.5-flash').trim();
+    const requestedModel = (req.model || 'gemini-3.5-flash').trim();
     // Scope cache namespace by model + output format + instruction hash so structured OpsPulse JSON never collides with free-form chat
     const instructionTag = req.systemInstruction
       ? crypto.createHash('sha256').update(req.systemInstruction).digest('hex').slice(0, 10)
@@ -390,8 +390,8 @@ export class FluxGateEngine extends EventEmitter {
       gemini: {
         live: Boolean(geminiKey),
         maskedKey: maskApiKey(geminiKey),
-        primaryModel: this.providers.getPrimary().geminiModel ?? 'gemini-2.5-flash',
-        fallbackModel: this.providers.getFallback().geminiModel ?? 'gemini-2.5-flash-lite',
+        primaryModel: this.providers.getPrimary().geminiModel ?? 'gemini-3.5-flash',
+        fallbackModel: this.providers.getFallback().geminiModel ?? 'gemini-3.5-flash-lite',
       },
       metrics: this.store.getMetricsSummary(),
       cache: this.cache.stats(),
