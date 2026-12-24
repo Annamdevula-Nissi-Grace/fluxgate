@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { CircuitBreaker, type CircuitBreakerOptions } from './core/circuitBreaker.ts';
 import { TokenBucketRateLimiter } from './core/rateLimiter.ts';
 import { SemanticResponseCache } from './core/semanticCache.ts';
+import { getConfiguredGeminiKey, maskApiKey } from './envLoader.ts';
 import { UpstreamProviderPool, type UpstreamCallResult } from './providers/upstreamRouter.ts';
 import { TelemetryStore } from './storage/telemetryStore.ts';
 import type {
@@ -42,15 +43,6 @@ export interface FluxGateEngineOptions {
   cacheMaxEntries?: number;
 }
 
-/**
- * FluxGate Core Pipeline:
- *  1. Tenant Policy Lookup & Token-Bucket Rate Limiter
- *  2. FinOps Daily Spend Budget Guardrail
- *  3. Two-Tier Response Cache (Exact SHA-256 -> 256-dim Cosine Semantic Match)
- *  4. Primary Circuit Breaker Check + Execution
- *  5. Automatic Failover to Secondary Provider on Primary Trip or Error
- *  6. SQLite WAL Telemetry Persistence + Live SSE Event Broadcast
- */
 export class FluxGateEngine extends EventEmitter {
   public readonly store: TelemetryStore;
   public readonly rateLimiter: TokenBucketRateLimiter;
@@ -74,13 +66,23 @@ export class FluxGateEngine extends EventEmitter {
     }
   }
 
+  public isLiveGeminiConfigured(): boolean {
+    return Boolean(getConfiguredGeminiKey());
+  }
+
   public async processRequest(req: GatewayRequest): Promise<GatewayResponse> {
     const startedAt = performance.now();
     const requestId = `fg_${crypto.randomUUID().slice(0, 12)}`;
-    const tenantId = (req.tenantId || 'acme-prod').trim();
+    const tenantId = (req.tenantId || 'sre-oncall').trim();
     const prompt = (req.prompt || '').trim();
-    const model = (req.model || 'gpt-4o').trim();
+    const requestedModel = (req.model || 'gemini-2.5-flash').trim();
+    // Scope cache namespace by model + output format + instruction hash so structured OpsPulse JSON never collides with free-form chat
+    const instructionTag = req.systemInstruction
+      ? crypto.createHash('sha256').update(req.systemInstruction).digest('hex').slice(0, 10)
+      : 'raw';
+    const cacheNamespace = `${requestedModel}:${req.responseMimeType ?? 'text/plain'}:${instructionTag}`;
     const nowIso = new Date().toISOString();
+    const liveConfigured = this.isLiveGeminiConfigured();
 
     if (!prompt) {
       throw new Error('Field "prompt" must be a non-empty string.');
@@ -101,8 +103,9 @@ export class FluxGateEngine extends EventEmitter {
       const rec: TelemetryRecord = {
         requestId,
         tenantId,
-        promptPreview: prompt.slice(0, 80),
+        promptPreview: prompt.slice(0, 90),
         provider: 'gateway-ratelimiter',
+        liveMode: liveConfigured,
         outcome: 'RATE_LIMITED',
         cacheType: 'MISS',
         similarity: 0,
@@ -127,9 +130,9 @@ export class FluxGateEngine extends EventEmitter {
       );
     }
 
-    // Stage 2: Two-Tier Cache Lookup (checked before budget block since cache hits cost $0!)
+    // Stage 2: Two-Tier Semantic & Exact Cache Lookup
     if (!req.bypassCache) {
-      const cacheLookup = this.cache.lookup(model, prompt);
+      const cacheLookup = this.cache.lookup(cacheNamespace, prompt);
       if (cacheLookup.hit && cacheLookup.payload) {
         const latencyMs = Math.round((performance.now() - startedAt) * 100) / 100;
         const outcome =
@@ -138,8 +141,9 @@ export class FluxGateEngine extends EventEmitter {
         const rec: TelemetryRecord = {
           requestId,
           tenantId,
-          promptPreview: prompt.slice(0, 80),
+          promptPreview: prompt.slice(0, 90),
           provider: `cache (${cacheLookup.type.toLowerCase()})`,
+          liveMode: liveConfigured,
           outcome,
           cacheType: cacheLookup.type,
           similarity: cacheLookup.similarity,
@@ -157,7 +161,8 @@ export class FluxGateEngine extends EventEmitter {
           requestId,
           tenantId,
           provider: rec.provider,
-          model,
+          liveMode: liveConfigured,
+          model: cacheLookup.payload.model,
           output: cacheLookup.payload.output,
           cache: {
             hit: true,
@@ -187,8 +192,9 @@ export class FluxGateEngine extends EventEmitter {
       const rec: TelemetryRecord = {
         requestId,
         tenantId,
-        promptPreview: prompt.slice(0, 80),
+        promptPreview: prompt.slice(0, 90),
         provider: 'gateway-finops-guard',
+        liveMode: liveConfigured,
         outcome: 'BUDGET_EXCEEDED',
         cacheType: 'MISS',
         similarity: 0,
@@ -204,13 +210,13 @@ export class FluxGateEngine extends EventEmitter {
       throw new GatewayHttpError(
         402,
         'BUDGET_EXCEEDED',
-        `Daily FinOps budget cap ($${policy.dailyBudgetUsd.toFixed(2)}) reached for tenant "${tenantId}" (spent $${spentToday.toFixed(4)}). Cached responses remain free.`,
+        `Daily FinOps budget cap ($${policy.dailyBudgetUsd.toFixed(4)}) reached for tenant "${tenantId}" (spent $${spentToday.toFixed(4)}). Cached responses remain free.`,
         rec,
         rateHeaders
       );
     }
 
-    // Stage 4: Upstream Execution with Circuit Breaker + Automatic Failover
+    // Stage 4: Upstream Execution (Real Gemini 2.5 Flash -> Failover Gemini 2.5 Flash-Lite)
     const primary = this.providers.getPrimary();
     const fallback = this.providers.getFallback();
     const primaryBreaker = this.circuits.get(primary.id)!;
@@ -223,7 +229,11 @@ export class FluxGateEngine extends EventEmitter {
     const primaryPerm = primaryBreaker.acquirePermission();
     if (primaryPerm.allowed) {
       try {
-        upstreamResult = await this.providers.invoke(primary.id, prompt, model);
+        upstreamResult = await this.providers.invoke(primary.id, prompt, {
+          systemInstruction: req.systemInstruction,
+          responseMimeType: req.responseMimeType,
+          model: requestedModel,
+        });
         primaryBreaker.recordSuccess();
       } catch (err) {
         primaryErrorMsg = err instanceof Error ? err.message : String(err);
@@ -233,7 +243,6 @@ export class FluxGateEngine extends EventEmitter {
       primaryErrorMsg = primaryPerm.reason ?? 'Primary circuit open';
     }
 
-    // Failover path if primary was skipped (circuit OPEN) or threw an error
     if (!upstreamResult) {
       const fallbackPerm = fallbackBreaker.acquirePermission();
       if (!fallbackPerm.allowed) {
@@ -241,8 +250,9 @@ export class FluxGateEngine extends EventEmitter {
         const rec: TelemetryRecord = {
           requestId,
           tenantId,
-          promptPreview: prompt.slice(0, 80),
+          promptPreview: prompt.slice(0, 90),
           provider: 'none-available',
+          liveMode: liveConfigured,
           outcome: 'UPSTREAM_ERROR',
           cacheType: 'MISS',
           similarity: 0,
@@ -265,7 +275,11 @@ export class FluxGateEngine extends EventEmitter {
       }
 
       try {
-        upstreamResult = await this.providers.invoke(fallback.id, prompt, model);
+        upstreamResult = await this.providers.invoke(fallback.id, prompt, {
+          systemInstruction: req.systemInstruction,
+          responseMimeType: req.responseMimeType,
+          model: requestedModel,
+        });
         fallbackBreaker.recordSuccess();
         failoverUsed = true;
       } catch (fallbackErr) {
@@ -275,8 +289,9 @@ export class FluxGateEngine extends EventEmitter {
         const rec: TelemetryRecord = {
           requestId,
           tenantId,
-          promptPreview: prompt.slice(0, 80),
+          promptPreview: prompt.slice(0, 90),
           provider: fallback.id,
+          liveMode: liveConfigured,
           outcome: 'UPSTREAM_ERROR',
           cacheType: 'MISS',
           similarity: 0,
@@ -299,11 +314,10 @@ export class FluxGateEngine extends EventEmitter {
       }
     }
 
-    // Populate semantic & exact cache on successful upstream completion
-    this.cache.set(model, prompt, {
+    this.cache.set(cacheNamespace, prompt, {
       output: upstreamResult.output,
       provider: upstreamResult.providerId,
-      model,
+      model: upstreamResult.resolvedModel,
       tokensUsed: upstreamResult.tokensUsed,
       originalCostUsd: upstreamResult.costUsd,
     });
@@ -314,8 +328,9 @@ export class FluxGateEngine extends EventEmitter {
     const rec: TelemetryRecord = {
       requestId,
       tenantId,
-      promptPreview: prompt.slice(0, 80),
-      provider: upstreamResult.providerId,
+      promptPreview: prompt.slice(0, 90),
+      provider: `${upstreamResult.providerId} (${upstreamResult.resolvedModel})`,
+      liveMode: upstreamResult.liveMode,
       outcome,
       cacheType: 'MISS',
       similarity: 0,
@@ -333,7 +348,8 @@ export class FluxGateEngine extends EventEmitter {
       requestId,
       tenantId,
       provider: upstreamResult.providerId,
-      model,
+      liveMode: upstreamResult.liveMode,
+      model: upstreamResult.resolvedModel,
       output: upstreamResult.output,
       cache: {
         hit: false,
@@ -364,12 +380,19 @@ export class FluxGateEngine extends EventEmitter {
   }
 
   public getControlPlaneSnapshot() {
+    const geminiKey = getConfiguredGeminiKey();
     const tenants = this.store.listTenants().map((t) => ({
       ...t,
       bucket: this.rateLimiter.inspect(t.tenantId, t.burstCapacity, t.requestsPerMinute),
     }));
 
     return {
+      gemini: {
+        live: Boolean(geminiKey),
+        maskedKey: maskApiKey(geminiKey),
+        primaryModel: this.providers.getPrimary().geminiModel ?? 'gemini-2.5-flash',
+        fallbackModel: this.providers.getFallback().geminiModel ?? 'gemini-2.5-flash-lite',
+      },
       metrics: this.store.getMetricsSummary(),
       cache: this.cache.stats(),
       circuits: Array.from(this.circuits.values()).map((c) => c.snapshot()),

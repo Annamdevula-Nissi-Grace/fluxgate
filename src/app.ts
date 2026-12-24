@@ -2,7 +2,11 @@ import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getConfiguredGeminiKey, maskApiKey, saveEnvKey } from './envLoader.ts';
 import { FluxGateEngine, GatewayHttpError } from './gatewayEngine.ts';
+import { OpsPulseService } from './opspulse/incidentService.ts';
+import { verifyGeminiApiKey } from './providers/upstreamRouter.ts';
+import type { IncidentStatus } from './types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,12 +25,12 @@ async function readJsonBody<T = Record<string, unknown>>(req: IncomingMessage): 
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let totalBytes = 0;
-    const MAX_BYTES = 256 * 1024;
+    const MAX_BYTES = 512 * 1024;
 
     req.on('data', (chunk: Buffer) => {
       totalBytes += chunk.length;
       if (totalBytes > MAX_BYTES) {
-        reject(new Error('Request payload exceeds 256KB limit'));
+        reject(new Error('Request payload exceeds 512KB limit'));
         req.destroy();
         return;
       }
@@ -69,6 +73,7 @@ function sendJson(
 }
 
 export function createGatewayServer(engine: FluxGateEngine): http.Server {
+  const opsPulse = new OpsPulseService(engine);
   const sseClients = new Set<ServerResponse>();
   const startedAtMs = Date.now();
 
@@ -84,7 +89,6 @@ export function createGatewayServer(engine: FluxGateEngine): http.Server {
   engine.on('telemetry', (payload) => broadcastSse('telemetry', payload));
   engine.on('reset', (state) => broadcastSse('state', state));
 
-  // Periodic state pulse so circuit cooldown timers & token buckets refresh smoothly
   const pulseTimer = setInterval(() => {
     if (sseClients.size > 0) {
       broadcastSse('state', engine.getControlPlaneSnapshot());
@@ -112,7 +116,8 @@ export function createGatewayServer(engine: FluxGateEngine): http.Server {
       if (method === 'GET' && pathname === '/api/health') {
         sendJson(res, 200, {
           status: 'ok',
-          service: 'FluxGate Resilience & FinOps Gateway',
+          service: 'FluxGate Resilience Gateway + OpsPulse Enterprise Triage',
+          liveGemini: engine.isLiveGeminiConfigured(),
           uptimeSeconds: Math.round((Date.now() - startedAtMs) / 1000),
           timestamp: new Date().toISOString(),
         });
@@ -131,6 +136,7 @@ export function createGatewayServer(engine: FluxGateEngine): http.Server {
           `event: init\ndata: ${JSON.stringify({
             state: engine.getControlPlaneSnapshot(),
             logs: engine.store.getRecentLogs(40),
+            incidents: opsPulse.listIncidents(40),
           })}\n\n`
         );
         sseClients.add(res);
@@ -149,11 +155,56 @@ export function createGatewayServer(engine: FluxGateEngine): http.Server {
         return;
       }
 
-      // 4. Primary Data-Plane Gateway Endpoint
+      // 4. Live Gemini API Key Configuration (persisted locally in gitignored .env)
+      if (pathname === '/api/gemini-key' && method === 'GET') {
+        const key = getConfiguredGeminiKey();
+        sendJson(res, 200, {
+          live: Boolean(key),
+          maskedKey: maskApiKey(key),
+        });
+        return;
+      }
+
+      if (pathname === '/api/gemini-key' && method === 'POST') {
+        const body = await readJsonBody<{ apiKey?: string; verify?: boolean }>(req);
+        const rawKey = (body.apiKey ?? '').trim();
+        if (!rawKey) {
+          sendJson(res, 400, { error: 'MISSING_KEY', message: 'Please provide a valid Gemini API key.' });
+          return;
+        }
+
+        if (body.verify !== false) {
+          const check = await verifyGeminiApiKey(rawKey);
+          if (!check.valid) {
+            sendJson(res, 400, {
+              error: 'INVALID_GEMINI_KEY',
+              message: check.error ?? 'Could not validate Gemini API key with Google servers.',
+            });
+            return;
+          }
+        }
+
+        saveEnvKey('GEMINI_API_KEY', rawKey);
+        // Clear simulated cache entries so subsequent requests hit real Gemini 2.5 immediately
+        engine.cache.clear();
+        const snapshot = engine.getControlPlaneSnapshot();
+        broadcastSse('state', snapshot);
+
+        sendJson(res, 200, {
+          live: true,
+          maskedKey: maskApiKey(rawKey),
+          state: snapshot,
+        });
+        return;
+      }
+
+      // 5. Primary Data-Plane Gateway Endpoint
       if (method === 'POST' && pathname === '/v1/gateway/complete') {
         const body = await readJsonBody<{
           tenantId?: string;
           prompt?: string;
+          systemInstruction?: string;
+          responseMimeType?: 'text/plain' | 'application/json';
           model?: string;
           bypassCache?: boolean;
         }>(req);
@@ -165,6 +216,8 @@ export function createGatewayServer(engine: FluxGateEngine): http.Server {
         const result = await engine.processRequest({
           tenantId,
           prompt: String(body.prompt ?? ''),
+          systemInstruction: body.systemInstruction,
+          responseMimeType: body.responseMimeType,
           model: body.model,
           bypassCache: Boolean(body.bypassCache),
         });
@@ -173,6 +226,7 @@ export function createGatewayServer(engine: FluxGateEngine): http.Server {
           'X-Request-Id': result.requestId,
           'X-FluxGate-Cache': result.cache.type,
           'X-FluxGate-Provider': result.provider,
+          'X-FluxGate-Live': String(result.liveMode),
           'X-FluxGate-Failover': String(result.failoverUsed),
           'X-FluxGate-Latency-Ms': String(result.latencyMs),
           'X-RateLimit-Limit': String(result.rateLimit.limit),
@@ -182,7 +236,7 @@ export function createGatewayServer(engine: FluxGateEngine): http.Server {
         return;
       }
 
-      // 5. Drop-in OpenAI SDK Compatible Endpoint (/v1/chat/completions)
+      // 6. Drop-in OpenAI SDK Compatible Endpoint (/v1/chat/completions)
       if (method === 'POST' && pathname === '/v1/chat/completions') {
         const body = await readJsonBody<{
           model?: string;
@@ -197,16 +251,20 @@ export function createGatewayServer(engine: FluxGateEngine): http.Server {
           'acme-prod';
 
         const messages = Array.isArray(body.messages) ? body.messages : [];
-        const combinedPrompt = messages
+        const systemParts = messages
+          .filter((m) => m.role === 'system')
           .map((m) => m.content ?? '')
-          .filter(Boolean)
-          .join('\n')
-          .trim();
+          .filter(Boolean);
+        const userParts = messages
+          .filter((m) => m.role !== 'system')
+          .map((m) => m.content ?? '')
+          .filter(Boolean);
 
         const result = await engine.processRequest({
           tenantId,
-          prompt: combinedPrompt,
-          model: body.model ?? 'gpt-4o',
+          prompt: userParts.join('\n').trim(),
+          systemInstruction: systemParts.length > 0 ? systemParts.join('\n') : undefined,
+          model: body.model ?? 'gemini-2.5-flash',
         });
 
         sendJson(
@@ -234,6 +292,7 @@ export function createGatewayServer(engine: FluxGateEngine): http.Server {
             },
             fluxgate: {
               provider: result.provider,
+              liveMode: result.liveMode,
               cache: result.cache,
               failoverUsed: result.failoverUsed,
               costUsd: result.costUsd,
@@ -249,7 +308,73 @@ export function createGatewayServer(engine: FluxGateEngine): http.Server {
         return;
       }
 
-      // 6. Update Provider Chaos / Upstream Settings
+      // ==================================================================
+      // 7. OpsPulse Enterprise Incident Triage Platform Endpoints
+      // ==================================================================
+      if (pathname === '/api/opspulse/incidents' && method === 'GET') {
+        sendJson(res, 200, {
+          incidents: opsPulse.listIncidents(50),
+          state: engine.getControlPlaneSnapshot(),
+        });
+        return;
+      }
+
+      if (pathname === '/api/opspulse/incidents' && method === 'POST') {
+        const body = await readJsonBody<{
+          title?: string;
+          service?: string;
+          departmentTenant?: string;
+          reporter?: string;
+          rawSignal?: string;
+          bypassCache?: boolean;
+        }>(req);
+
+        const incident = await opsPulse.createAndTriageIncident({
+          title: body.title,
+          service: String(body.service ?? 'payments-api'),
+          departmentTenant: body.departmentTenant,
+          reporter: body.reporter,
+          rawSignal: String(body.rawSignal ?? ''),
+          bypassCache: Boolean(body.bypassCache),
+        });
+
+        broadcastSse('incident', incident);
+        sendJson(res, 201, {
+          incident,
+          state: engine.getControlPlaneSnapshot(),
+        });
+        return;
+      }
+
+      if (pathname.startsWith('/api/opspulse/incidents/') && method === 'PATCH') {
+        const parts = pathname.split('/').filter(Boolean);
+        // ['api', 'opspulse', 'incidents', ':id', 'status']
+        if (parts.length === 5 && parts[4] === 'status') {
+          const id = decodeURIComponent(parts[3]);
+          const body = await readJsonBody<{ status?: IncidentStatus }>(req);
+          const updated = opsPulse.updateIncidentStatus(id, body.status as IncidentStatus);
+          broadcastSse('incident_updated', updated);
+          sendJson(res, 200, { incident: updated });
+          return;
+        }
+      }
+
+      if (pathname.startsWith('/api/opspulse/incidents/') && method === 'POST') {
+        const parts = pathname.split('/').filter(Boolean);
+        // ['api', 'opspulse', 'incidents', ':id', 'postmortem']
+        if (parts.length === 5 && parts[4] === 'postmortem') {
+          const id = decodeURIComponent(parts[3]);
+          const body = await readJsonBody<{ tenantId?: string }>(req);
+          const report = await opsPulse.generatePostmortem(id, body.tenantId ?? 'sre-oncall');
+          sendJson(res, 200, {
+            ...report,
+            state: engine.getControlPlaneSnapshot(),
+          });
+          return;
+        }
+      }
+
+      // 8. Control Plane Mutation Routes
       if (method === 'PATCH' && pathname.startsWith('/api/providers/')) {
         const providerId = decodeURIComponent(pathname.replace('/api/providers/', ''));
         const patch = await readJsonBody<{
@@ -260,6 +385,7 @@ export function createGatewayServer(engine: FluxGateEngine): http.Server {
           costPer1kTokensUsd?: number;
           upstreamUrl?: string;
           apiKey?: string;
+          geminiModel?: string;
         }>(req);
 
         const updated = engine.providers.updateProvider(providerId, patch);
@@ -269,7 +395,6 @@ export function createGatewayServer(engine: FluxGateEngine): http.Server {
         return;
       }
 
-      // 7. Upsert Tenant Rate-Limit & FinOps Policy
       if (method === 'PUT' && pathname.startsWith('/api/tenants/')) {
         const tenantId = decodeURIComponent(pathname.replace('/api/tenants/', ''));
         const body = await readJsonBody<{
@@ -295,7 +420,6 @@ export function createGatewayServer(engine: FluxGateEngine): http.Server {
         return;
       }
 
-      // 8. Update or Flush Semantic Cache
       if (pathname === '/api/cache/config' && method === 'PATCH') {
         const body = await readJsonBody<{
           similarityThreshold?: number;
@@ -317,7 +441,6 @@ export function createGatewayServer(engine: FluxGateEngine): http.Server {
         return;
       }
 
-      // 9. Reset Circuit Breakers or Entire Sandbox State
       if (pathname === '/api/circuits/reset' && method === 'POST') {
         engine.resetCircuits();
         sendJson(res, 200, { reset: true, state: engine.getControlPlaneSnapshot() });
@@ -325,16 +448,23 @@ export function createGatewayServer(engine: FluxGateEngine): http.Server {
       }
 
       if (pathname === '/api/reset' && method === 'POST') {
+        opsPulse.clearIncidents();
         engine.resetAllState();
+        broadcastSse('incidents_cleared', {});
         sendJson(res, 200, { reset: true, state: engine.getControlPlaneSnapshot() });
         return;
       }
 
-      // 10. Static Control-Plane Web UI
+      // 9. Static Web UI Routes (/app -> OpsPulse Enterprise App, / -> FluxGate Control Plane)
       if (method === 'GET') {
-        const relativePath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-        const safePath = path.normalize(path.join(PUBLIC_DIR, relativePath));
+        let relativePath = pathname.replace(/^\/+/, '');
+        if (pathname === '/' || pathname === '/control') {
+          relativePath = 'index.html';
+        } else if (pathname === '/app' || pathname === '/opspulse') {
+          relativePath = 'opspulse.html';
+        }
 
+        const safePath = path.normalize(path.join(PUBLIC_DIR, relativePath));
         if (safePath.startsWith(PUBLIC_DIR) && fs.existsSync(safePath) && fs.statSync(safePath).isFile()) {
           const ext = path.extname(safePath).toLowerCase();
           const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';

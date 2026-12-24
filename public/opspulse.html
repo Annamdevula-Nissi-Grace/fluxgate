@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpsPulse — Enterprise SRE Incident &amp; Escalation Platform (Powered by FluxGate)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-mark logo-opspulse">OP</div>
+      <div>
+        <h1>OpsPulse <span class="badge-version">Enterprise SRE</span></h1>
+        <p class="subtitle">Real-Time Incident Triage &amp; Runbook Automation · Protected by <strong>FluxGate AI Gateway</strong></p>
+      </div>
+    </div>
+
+    <nav class="app-switcher">
+      <a href="/app" class="nav-tab active">OpsPulse Enterprise App</a>
+      <a href="/" class="nav-tab">FluxGate Gateway Control Plane →</a>
+    </nav>
+
+    <div class="topbar-actions">
+      <button id="btnToggleKeyDrawer" class="status-pill btn-key-pill">
+        <span class="dot" id="geminiDot"></span>
+        <span id="geminiModeText">Checking Gemini...</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Collapsible Live Gemini API Key Drawer -->
+  <section id="keyDrawer" class="key-drawer hidden">
+    <div class="key-drawer-inner">
+      <div>
+        <strong>Connect Real-Time Google Gemini 2.5 API Key</strong>
+        <p>Your key is verified against Google's <code>v1beta</code> API and saved locally to gitignored <code>.env</code> (never committed to GitHub). Primary routes to <code>gemini-2.5-flash</code>; automatic circuit-breaker failover routes to <code>gemini-2.5-flash-lite</code>.</p>
+      </div>
+      <form id="geminiKeyForm" class="key-form">
+        <input
+          type="password"
+          id="inputGeminiKey"
+          placeholder="Paste Google AI Studio key (AIzaSy...)"
+          autocomplete="off"
+          required
+        />
+        <button type="submit" id="btnSaveKey" class="btn btn-primary">Verify &amp; Activate Live Gemini</button>
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" class="btn btn-ghost">Get Free Key ↗</a>
+      </form>
+      <div id="keyFeedback" class="key-feedback hidden"></div>
+    </div>
+  </section>
+
+  <main class="container">
+    <!-- Live FluxGate Infrastructure Shield Strip embedded inside OpsPulse -->
+    <section class="gateway-shield-bar">
+      <div class="shield-item">
+        <span class="shield-label">FLUXGATE UPSTREAM CIRCUITS</span>
+        <div class="shield-badges" id="opsCircuitBadges">
+          <span class="circuit-badge circuit-CLOSED">gemini-2.5-flash: CLOSED</span>
+          <span class="circuit-badge circuit-CLOSED">gemini-2.5-flash-lite: CLOSED</span>
+        </div>
+      </div>
+      <div class="shield-item">
+        <span class="shield-label">SEMANTIC CACHE EFFICIENCY</span>
+        <strong class="shield-metric" id="opsCacheStat">0% hit rate · $0.0000 saved</strong>
+      </div>
+      <div class="shield-item">
+        <span class="shield-label">REAL-TIME LATENCY SPEEDUP</span>
+        <strong class="shield-metric" id="opsLatencyStat">Cache: 0ms vs Gemini: 0ms</strong>
+      </div>
+      <div class="shield-actions">
+        <button id="btnTogglePrimaryOutage" class="outage-toggle">Simulate Primary Gemini Outage</button>
+        <button id="btnSimulateStorm" class="btn btn-primary" title="Simulate 3 concurrent alerts/tickets for the same outage">
+          ⚡ Simulate Escalation Storm (3 Tickets)
+        </button>
+      </div>
+    </section>
+
+    <div id="opsBanner" class="scenario-banner hidden"></div>
+
+    <!-- Enterprise Workspace Grid: Ingestion + Queue on Left, Incident Deep-Dive on Right -->
+    <div class="ops-workspace">
+      <!-- Left Column: Triage Ingestion & Active Queue -->
+      <div class="ops-left-col">
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Ingest Production Signal / Customer Escalation</h2>
+              <p>Routes through FluxGate for instant deduplication or live Gemini 2.5 SRE root-cause triage</p>
+            </div>
+          </div>
+
+          <div class="preset-chips">
+            <span class="chip-label">Load real stack trace:</span>
+            <button type="button" class="chip ops-preset" data-service="payments-api" data-dept="sre-oncall" data-signal="CRITICAL: Stripe webhook /v1/webhooks/stripe returning HTTP 504 Gateway Timeout after 10000ms. Event loop lag 1420ms; 48 checkout.session.completed events pending retry.">Stripe 504 Webhook</button>
+            <button type="button" class="chip ops-preset" data-service="postgres-primary" data-dept="sre-oncall" data-signal="FATAL: remaining connection slots are reserved for non-replication superuser connections (SQLSTATE 53300) on prod-pg-shard-02:5432. Active idle-in-transaction count=187.">Postgres Pool Exhausted</button>
+            <button type="button" class="chip ops-preset" data-service="ingestion-worker" data-dept="sre-oncall" data-signal="Kubernetes Pod ingestion-worker-7d9f4b8-x2k9l terminated with Exit Code 137 (OOMKilled). Container rss=1028Mi exceeded memory limit 1024Mi during multi-tenant CSV batch parse.">K8s OOMKilled (137)</button>
+            <button type="button" class="chip ops-preset" data-service="auth-sso" data-dept="customer-support" data-signal="Enterprise SSO login failing for Okta SAML/OIDC tenants with 'JWKS kid=2026-q4-rot not found in cached keyset'. Users stuck in 401 redirect loop.">SSO JWKS Rotation</button>
+          </div>
+
+          <form id="incidentForm" class="playground-form">
+            <div class="form-row">
+              <label>
+                Affected Microservice
+                <select id="incService">
+                  <option value="payments-api">payments-api (Checkout &amp; Stripe)</option>
+                  <option value="postgres-primary">postgres-primary (Core Ledger DB)</option>
+                  <option value="ingestion-worker">ingestion-worker (K8s Batch Pipeline)</option>
+                  <option value="auth-sso">auth-sso (Enterprise SAML / OIDC)</option>
+                  <option value="public-graphql-edge">public-graphql-edge (API Gateway)</option>
+                </select>
+              </label>
+              <label>
+                Department (FluxGate Tenant Quota)
+                <select id="incDept">
+                  <option value="sre-oncall">sre-oncall (60 RPM · $2.50/day)</option>
+                  <option value="customer-support">customer-support (40 RPM · $1.00/day)</option>
+                  <option value="startup-free">startup-free (Burst 5 · $0.25/day)</option>
+                </select>
+              </label>
+            </div>
+
+            <label>
+              Error Log, Stack Trace, or Customer Escalation Ticket
+              <textarea id="incSignal" rows="3" placeholder="Paste production stack trace, Datadog alert payload, or customer bug report..." required>CRITICAL: Stripe webhook /v1/webhooks/stripe returning HTTP 504 Gateway Timeout after 10000ms. Event loop lag 1420ms; 48 checkout.session.completed events pending retry.</textarea>
+            </label>
+
+            <div class="form-actions">
+              <label class="checkbox-label">
+                <input type="checkbox" id="incBypassCache" />
+                Force Fresh Gemini Triage (bypass cache)
+              </label>
+              <button type="submit" id="btnTriage" class="btn btn-primary">
+                Run AI Incident Triage →
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <!-- Incident Queue List -->
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Production Incident Queue</h2>
+              <p>Click any incident to inspect AI runbook, customercomms, and FluxGate receipt</p>
+            </div>
+            <div class="filter-pills">
+              <button class="chip filter-btn active" data-filter="ALL">All</button>
+              <button class="chip filter-btn" data-filter="SEV-1">SEV-1</button>
+              <button class="chip filter-btn" data-filter="OPEN">Open</button>
+            </div>
+          </div>
+
+          <div id="incidentList" class="incident-queue">
+            <div class="empty-cell">No incidents triaged yet. Submit a stack trace above or click "Simulate Escalation Storm"!</div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Column: Selected Incident Command Center -->
+      <section class="panel ops-detail-panel" id="incidentDetailPanel">
+        <div class="empty-detail">
+          <div class="empty-icon">🛡️</div>
+          <h3>OpsPulse Incident Command Center</h3>
+          <p>Submit a production alert or click <strong>Simulate Escalation Storm</strong> to watch live Google Gemini 2.5 generate structured root-cause diagnostics, terminal runbooks, and customer updates—while FluxGate deduplicates repeat escalations in &lt;2ms at $0 cost.</p>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script type="module" src="/opspulse.js"></script>
+</body>
+</html>

@@ -1,106 +1,77 @@
-# FluxGate — Resilient API & AI FinOps Gateway
+# FluxGate + OpsPulse — Real-Time Enterprise AI Resilience Gateway & SRE Incident Platform
 
-**FluxGate** is a zero-dependency, self-hosted API & LLM Resilience Gateway built with native TypeScript and SQLite (`WAL` mode). It sits between client applications and expensive/flaky external APIs (such as OpenAI, Anthropic, or third-party microservices) to enforce **Token-Bucket Rate Limiting**, **Two-Tier Exact & Semantic Vector Caching**, **3-State Circuit Breaking with Automatic Multi-Provider Failover**, and **Real-Time FinOps Spend Guardrails**.
-
----
-
-## Why FluxGate Matters (The Real Industry Problem)
-
-Modern engineering teams face three acute production problems when integrating external APIs and LLMs:
-1. **Runaway Cloud & Token Spend**: Duplicate or semantically identical user queries repeatedly invoke upstream endpoints ($0.01–$0.06/call) at 400–1200ms latency, and an infinite retry bug in a background worker can burn thousands of dollars overnight.
-2. **Upstream Outages & Tail Latency**: Third-party AI/API providers regularly suffer regional `502`/`503` brownouts. Without a stateful circuit breaker, apps hang until timeout instead of failing fast to a healthy secondary provider.
-3. **Noisy-Neighbor Abuse**: A single abusive tenant can starve shared upstream rate quotas unless isolated by per-tenant burst + sustained rate limiting.
-
-FluxGate solves all three in a single lightweight proxy with **drop-in OpenAI SDK compatibility** (`POST /v1/chat/completions`) and a **Real-Time Control Plane & 1-Click Chaos Lab**.
+An end-to-end production system combining:
+1. **FluxGate (`/`)** — A zero-dependency TypeScript & SQLite (`WAL`) **AI & API Resilience Gateway** implementing **Token-Bucket Rate Limiting**, **Two-Tier Exact + 256-dim Semantic Vector Caching**, **3-State Circuit Breaking with Real-Time Multi-Model Failover (`gemini-2.5-flash` → `gemini-2.5-flash-lite`)**, and **FinOps Daily Spend Guardrails**.
+2. **OpsPulse (`/app`)** — A real B2B **Enterprise SRE Incident Triage & Escalation Command Center** built *on top of FluxGate* and **Live Google Gemini 2.5**. Engineers and Support teams ingest live production stack traces and customer outage tickets to generate structured Root-Cause Analysis (RCA), CLI/SQL Remediation Runbooks, Customer Status Updates, and Blameless Postmortems—while FluxGate deduplicates storm alerts in `<2ms` at `$0.00` token cost and fails over seamlessly during model brownouts.
 
 ---
 
-## Architecture & Request Pipeline
+## Real-World Enterprise Problem Solved
+
+During a production incident at a SaaS company (e.g., a Stripe `504` checkout timeout or Postgres connection pool exhaustion):
+- **Escalation Storms Burn AI Quota**: Monitoring alerts, on-call engineers, and dozens of customer support tickets hit the AI triage pipeline simultaneously with slightly differently worded descriptions of the *same* outage. FluxGate's **Semantic Vector Cache** answers paraphrased escalations in `<2ms` for `$0.00`.
+- **LLM Brownouts During Critical Incidents**: If the primary model (`gemini-2.5-flash`) experiences regional `503`/`429` degradation, FluxGate's **Circuit Breaker FSM** trips `CLOSED → OPEN` and automatically routes OpsPulse triage to **`gemini-2.5-flash-lite`** with zero downtime.
+- **Department Quota & FinOps Isolation**: Multi-tenant Token Buckets and Daily USD Spend Caps ensure a noisy webhook bot (`startup-free`) can never starve `sre-oncall` production triage.
+
+---
+
+## System Architecture
 
 ```mermaid
 flowchart LR
-    Client["Client App / OpenAI SDK"] --> RL["01. Token Bucket\n(Per-Tenant Burst & RPM)"]
-    RL -- "429 Retry-After" --> Client
+    Ops["OpsPulse Enterprise App\n(/app · SRE & Support Triage)"] --> RL["01. Token Bucket\n(Per-Dept Burst & RPM)"]
+    SDK["External Clients / OpenAI SDK\n(/v1/chat/completions)"] --> RL
+    RL -- "429 Retry-After" --> Ops
     RL -- "Allowed" --> Cache["02. Two-Tier Cache\n(SHA-256 + 256-dim Cosine Vec)"]
-    Cache -- "Hit (<2ms, $0)" --> Client
+    Cache -- "Hit (<2ms, $0)" --> Ops
     Cache -- "Miss" --> Budget["03. FinOps Guard\n(Daily SQLite Spend Cap)"]
-    Budget -- "402 Cap Reached" --> Client
+    Budget -- "402 Cap Reached" --> Ops
     Budget -- "Within Cap" --> CB["04. Circuit Breaker FSM\n(CLOSED / OPEN / HALF_OPEN)"]
-    CB -- "Primary Healthy" --> Primary["OpenAI Primary"]
-    CB -- "Primary OPEN / 503" --> Fallback["Anthropic Failover"]
-    Primary --> Store[("SQLite WAL\nTelemetry + SSE")]
-    Fallback --> Store
+    CB -- "Primary Healthy" --> G1["Google Gemini 2.5 Flash\n(Live REST v1beta)"]
+    CB -- "Primary OPEN / 503" --> G2["Google Gemini 2.5 Flash-Lite\n(Live Failover Model)"]
+    G1 --> DB[("SQLite WAL\nIncidents + Telemetry + SSE")]
+    G2 --> DB
 ```
 
 ---
 
-## Core Systems Engineering Highlights
+## Quick Start (Live Google Gemini 2.5 in 30 Seconds)
 
-| Module | File | Implementation Details |
-| :--- | :--- | :--- |
-| **Token-Bucket Rate Limiter** | `src/core/rateLimiter.ts` | Continuous sub-millisecond token refill (`rate = RPM / 60000`), configurable burst capacity per tenant, stale bucket GC, and exact `Retry-After` / `X-RateLimit-*` headers. |
-| **Two-Tier Semantic Cache** | `src/core/semanticCache.ts` | **Tier 1**: O(1) canonical SHA-256 exact lookup. **Tier 2**: Deterministic 256-dim L2-normalized signed feature-hashing vectorizer (stemmed tokens, order-invariant word pairs, and char 3-grams) with Cosine Similarity matching, LRU eviction, and TTL expiration. |
-| **Circuit Breaker FSM** | `src/core/circuitBreaker.ts` | Full `CLOSED → OPEN → HALF_OPEN → CLOSED` state machine with rolling failure window, cooldown timer, and bounded single-probe concurrency gating in `HALF_OPEN`. |
-| **FinOps Ledger & SQLite Store** | `src/storage/telemetryStore.ts` | Native `node:sqlite` in `WAL` mode tracking per-tenant daily spend, `p50`/`p95`/`p99` latencies, cache hit rates, and dollars saved. |
-| **Real-Time Chaos Lab UI** | `public/` | Live Server-Sent Events (`/api/stream`) dashboard with 1-click simulations for Semantic Caching, Primary Provider Outages, Traffic Bursts (`429`), and Runaway Spend Loops (`402`). |
-
----
-
-## Quick Start (Zero External Dependencies or API Keys Required)
-
-**Prerequisites:** Node.js `>= 22.6` (tested on Node `v24.x`). No `npm install` or external database setup needed!
+**Prerequisites:** Node.js `>= 22.6` (tested on Node `v24.x`). Zero `npm install` packages required!
 
 ```bash
-# 1. Run the automated unit & HTTP integration test suite
+# 1. Run all 10 unit & end-to-end HTTP integration tests
 npm test
 
-# 2. Start the FluxGate Gateway & Control Plane Dashboard
+# 2. Start OpsPulse + FluxGate on port 4000
 npm start
 ```
 
-Open **`http://127.0.0.1:4000`** in your browser and click any of the **4 Chaos & Resilience Lab** scenarios to watch the gateway in action.
-
-*(Optional: To forward to live OpenAI/Anthropic endpoints instead of the built-in upstream simulator, PATCH `/api/providers/openai-primary` with your `upstreamUrl` and `apiKey`.)*
+1. Open **OpsPulse Enterprise App**: **`http://127.0.0.1:4000/app`**
+2. Click **`Connect Live Gemini API Key`** in the top bar and paste your key from [Google AI Studio](https://aistudio.google.com/apikey) (or set `GEMINI_API_KEY=...` in `.env` — gitignored so your secret is never committed!).
+3. Try the real-time enterprise workflows:
+   - Paste any stack trace (or click a preset like **Postgres Pool Exhausted** / **K8s OOMKilled**) → Watch **Live Gemini 2.5 Flash** return structured JSON RCA, terminal runbook commands, and customer comms.
+   - Click **`⚡ Simulate Escalation Storm (3 Tickets)`** → Watch Alert #1 triage via live Gemini (`~1.4s`) while Support Ticket #2 (paraphrased!) hits **FluxGate Semantic Cache in `<2ms` for `$0.00`**.
+   - Click **`Simulate Primary Gemini Outage`** and submit a new incident → Watch FluxGate trip the `gemini-2.5-flash` circuit breaker and fail over live to **`gemini-2.5-flash-lite`**.
+   - Switch to **`FluxGate Gateway Control Plane`** (`http://127.0.0.1:4000/`) at any time via the top navigation bar to inspect `p50`/`p95` latencies, token buckets, similarity threshold sliders, and the live SSE telemetry stream.
 
 ---
 
-## API Reference
+## Key Code Modules
 
-### 1. Gateway Completion (`POST /v1/gateway/complete`)
-```bash
-curl -X POST http://127.0.0.1:4000/v1/gateway/complete \
-  -H "Content-Type: application/json" \
-  -d '{
-    "tenantId": "acme-prod",
-    "model": "gpt-4o",
-    "prompt": "How do I reset my account password?"
-  }'
-```
-
-### 2. Drop-In OpenAI SDK Endpoint (`POST /v1/chat/completions`)
-Point any standard OpenAI client (`baseURL: "http://127.0.0.1:4000/v1"`) at FluxGate:
-```bash
-curl -X POST http://127.0.0.1:4000/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -H "X-Tenant-Id: acme-prod" \
-  -d '{
-    "model": "gpt-4o",
-    "messages": [{"role": "user", "content": "Steps to reset password on my account"}]
-  }'
-```
-
-### 3. Control Plane Endpoints
-- `GET /api/health` — Liveness & uptime probe
-- `GET /api/state` — Real-time p50/p95/p99 latency, FinOps savings, circuit states, and tenant buckets
-- `GET /api/stream` — Server-Sent Events (SSE) live telemetry feed
-- `PATCH /api/providers/:id` — Inject latency/outages or set live upstream URL & API key
-- `PUT /api/tenants/:id` — Dynamically update tenant RPM, burst capacity, and daily USD budget cap
+| Layer | File | Engineering Highlights |
+| :--- | :--- | :--- |
+| **OpsPulse Enterprise Backend** | `src/opspulse/incidentService.ts` | SQLite-backed incident lifecycle (`OPEN`/`MITIGATED`/`RESOLVED`), structured Gemini JSON schema triage, instruction-decoupled semantic prompts (zero template pollution), and AI Blameless Postmortem generation. |
+| **OpsPulse Enterprise Web UI** | `public/opspulse.html`, `public/opspulse.js` | Master-detail SRE command workspace, 1-click escalation-storm simulator, live Gemini key verification drawer, and per-incident FluxGate telemetry receipts. |
+| **Live Gemini 2.5 Router** | `src/providers/upstreamRouter.ts` | Direct Google `generativelanguage.googleapis.com/v1beta` integration extracting real `usageMetadata` token counts, multi-model failover (`gemini-2.5-flash` → `gemini-2.5-flash-lite`), and chaos outage injection. |
+| **Two-Tier Semantic Cache** | `src/core/semanticCache.ts` | `O(1)` SHA-256 exact tier + 256-dim L2-normalized signed feature-hashing cosine similarity tier with LRU eviction and TTL expiration. |
+| **Token Bucket & Circuit FSM** | `src/core/rateLimiter.ts`, `src/core/circuitBreaker.ts` | Continuous sub-millisecond token refill (`HTTP 429`) and 3-state `CLOSED`/`OPEN`/`HALF_OPEN` circuit breaker with single-probe gating. |
 
 ---
 
 ## Ready-to-Use Resume Bullet Points (SWE Intern)
 
-- **FluxGate — Resilient API & AI FinOps Gateway (TypeScript, Node.js, SQLite WAL, SSE)**
-  - Architected a multi-tenant API & OpenAI-compatible proxy implementing **Token-Bucket rate limiting**, **3-state Circuit Breaking (`CLOSED`/`OPEN`/`HALF_OPEN`)** with automatic multi-provider failover, and **daily FinOps spend guardrails**.
-  - Engineered a zero-dependency **Two-Tier Response Cache** combining `O(1)` SHA-256 exact matching with a 256-dimensional L2-normalized feature-hashed cosine similarity engine, cutting repeat/paraphrased query latency from `~450ms` to `<2ms` and eliminating redundant upstream token costs.
-  - Built a real-time observability control plane & chaos-engineering simulator over **Server-Sent Events (SSE)** and **SQLite (WAL)** tracking `p50`/`p95`/`p99` latencies, cache savings, and circuit transitions, backed by end-to-end automated integration tests.
+- **FluxGate & OpsPulse — Real-Time AI Resilience Gateway & SRE Incident Triage Platform (TypeScript, Node.js, Google Gemini 2.5 API, SQLite WAL, SSE)**
+  - Built an enterprise SRE incident triage & runbook automation platform (**OpsPulse**) powered by **Google Gemini 2.5** and protected by a custom multi-tenant AI Gateway (**FluxGate**) enforcing Token-Bucket rate limiting and daily FinOps spend caps.
+  - Engineered an instruction-decoupled **Two-Tier Exact & 256-dim Cosine Semantic Cache** with LRU/TTL eviction to deduplicate paraphrased production alert storms, slashing repeat incident triage latency from `~1,400ms` to `<2ms` and reducing duplicate LLM token spend to `$0`.
+  - Implemented a **3-State Circuit Breaker (`CLOSED`/`OPEN`/`HALF_OPEN`)** with automatic live failover from `gemini-2.5-flash` to `gemini-2.5-flash-lite` and real-time **Server-Sent Events (SSE)** observability across `p50`/`p95` latencies, verified by automated unit and HTTP integration tests in GitHub Actions CI.

@@ -77,6 +77,20 @@ function renderControlPlane(snapshot) {
   stateCache.state = snapshot;
   const m = snapshot.metrics;
 
+  const gDot = el('geminiDot');
+  const gTxt = el('geminiModeText');
+  if (gDot && gTxt && snapshot.gemini) {
+    if (snapshot.gemini.live) {
+      gDot.style.background = '#10b981';
+      gDot.style.boxShadow = '0 0 8px #10b981';
+      gTxt.textContent = `Live Gemini (${snapshot.gemini.maskedKey})`;
+    } else {
+      gDot.style.background = '#f59e0b';
+      gDot.style.boxShadow = '0 0 8px #f59e0b';
+      gTxt.textContent = 'Connect Gemini Key';
+    }
+  }
+
   el('kpiTotal').textContent = String(m.totalRequests);
   el('kpiCacheBreakdown').textContent = `${m.exactCacheHits} exact · ${m.semanticCacheHits} semantic hits`;
 
@@ -333,9 +347,10 @@ async function runChaosScenario(name) {
 
       banner.textContent = `Semantic Benchmark Complete: Paraphrased query matched at similarity=${q3.data?.cache?.similarity ?? 'high'} in ${q3.data?.latencyMs}ms ($0.00 cost)!`;
     } else if (name === 'failover') {
+      const primaryId = stateCache.state?.providers?.find((p) => p.role === 'primary')?.id || 'gemini-primary';
       banner.textContent =
-        'Forcing 503 Outage on OpenAI Primary and sending 4 uncached requests to trip Circuit Breaker (CLOSED → OPEN) with seamless Anthropic Failover...';
-      await fetch('/api/providers/openai-primary', {
+        'Forcing 503 Outage on Primary (gemini-2.5-flash) and sending 4 uncached requests to trip Circuit Breaker (CLOSED → OPEN) with seamless Failover to gemini-2.5-flash-lite...';
+      await fetch(`/api/providers/${encodeURIComponent(primaryId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ forcedOutage: true }),
@@ -345,13 +360,13 @@ async function runChaosScenario(name) {
       for (let i = 1; i <= 4; i++) {
         lastRes = await sendGatewayRequest({
           tenantId: 'analytics-batch',
-          prompt: `Generate cloud resilience failover plan #${Date.now()}-${i}`,
+          prompt: `Explain cloud resilience strategy iteration #${Date.now()}-${i} in two sentences.`,
           bypassCache: true,
         });
       }
       if (lastRes) renderPlaygroundResponse(lastRes);
       banner.textContent =
-        'Outage Absorbed: OpenAI Circuit tripped to OPEN after 3 failures; 100% of traffic succeeded via Anthropic Failover! (Click "Outage Active" card to heal primary).';
+        'Outage Absorbed: Primary Circuit tripped to OPEN after 3 failures; 100% of traffic succeeded via Gemini 2.5 Flash-Lite Failover! (Click "Outage Active" card to heal primary).';
     } else if (name === 'ratelimit') {
       banner.textContent =
         'Firing 9 concurrent requests from tenant "startup-free" (Burst Capacity = 5 tokens)...';
@@ -460,4 +475,46 @@ document.addEventListener('DOMContentLoaded', () => {
     renderLogs();
     el('scenarioBanner').classList.add('hidden');
   });
+
+  if (el('btnToggleKeyDrawer')) {
+    el('btnToggleKeyDrawer').addEventListener('click', () => {
+      el('keyDrawer').classList.toggle('hidden');
+    });
+  }
+
+  if (el('geminiKeyForm')) {
+    el('geminiKeyForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = el('btnSaveKey');
+      const fb = el('keyFeedback');
+      const key = el('inputGeminiKey').value.trim();
+      if (!key) return;
+      btn.disabled = true;
+      btn.textContent = 'Verifying...';
+      fb.classList.remove('hidden');
+      fb.style.color = '#bae6fd';
+      fb.textContent = 'Verifying Gemini 2.5 API key with Google servers...';
+      try {
+        const res = await fetch('/api/gemini-key', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ apiKey: key, verify: true }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          fb.style.color = '#fca5a5';
+          fb.textContent = `Error: ${data.message || data.error}`;
+          return;
+        }
+        fb.style.color = '#6ee7b7';
+        fb.textContent = `✓ Live Google Gemini 2.5 Connected (${data.maskedKey})!`;
+        el('inputGeminiKey').value = '';
+        renderControlPlane(data.state);
+        setTimeout(() => el('keyDrawer').classList.add('hidden'), 1800);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Verify & Activate Live Gemini';
+      }
+    });
+  }
 });

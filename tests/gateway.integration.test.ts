@@ -216,4 +216,81 @@ describe('FluxGate End-to-End HTTP Integration', () => {
     assert.equal(r3.status, 429);
     assert.ok(r3.headers.get('retry-after'));
   });
+
+  it('powers OpsPulse enterprise incident triage, semantic escalation deduplication, lifecycle, and postmortems', async () => {
+    const uiRes = await fetch(`${baseUrl}/app`);
+    assert.equal(uiRes.status, 200);
+    const uiHtml = await uiRes.text();
+    assert.ok(uiHtml.includes('OpsPulse'));
+
+    // 1. Cold incident triage
+    const inc1Res = await fetch(`${baseUrl}/api/opspulse/incidents`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        service: 'payments-api',
+        departmentTenant: 'sre-oncall',
+        rawSignal: 'Stripe checkout payment webhook timeout HTTP 504 during order confirmation',
+      }),
+    });
+    assert.equal(inc1Res.status, 201);
+    const inc1Body = (await inc1Res.json()) as {
+      incident: {
+        id: string;
+        severity: string;
+        status: string;
+        analysis: { remediationRunbook: string[] };
+        gatewayMeta: { cacheType: string; costUsd: number };
+      };
+    };
+    assert.equal(inc1Body.incident.status, 'OPEN');
+    assert.ok(inc1Body.incident.analysis.remediationRunbook.length >= 2);
+    assert.equal(inc1Body.incident.gatewayMeta.cacheType, 'MISS');
+
+    // 2. Paraphrased support ticket for same outage -> hits FluxGate SEMANTIC cache at $0!
+    const inc2Res = await fetch(`${baseUrl}/api/opspulse/incidents`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        service: 'payments-api',
+        departmentTenant: 'customer-support',
+        rawSignal: 'Order confirmation failing with HTTP 504 timeout on Stripe checkout payment webhook',
+      }),
+    });
+    assert.equal(inc2Res.status, 201);
+    const inc2Body = (await inc2Res.json()) as {
+      incident: {
+        gatewayMeta: { cacheType: string; costUsd: number; savedUsd: number };
+      };
+    };
+    assert.equal(inc2Body.incident.gatewayMeta.cacheType, 'SEMANTIC');
+    assert.equal(inc2Body.incident.gatewayMeta.costUsd, 0);
+    assert.ok(inc2Body.incident.gatewayMeta.savedUsd > 0);
+
+    // 3. Update status OPEN -> MITIGATED
+    const patchRes = await fetch(
+      `${baseUrl}/api/opspulse/incidents/${encodeURIComponent(inc1Body.incident.id)}/status`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'MITIGATED' }),
+      }
+    );
+    assert.equal(patchRes.status, 200);
+    const patchBody = (await patchRes.json()) as { incident: { status: string } };
+    assert.equal(patchBody.incident.status, 'MITIGATED');
+
+    // 4. Generate AI Blameless Postmortem through FluxGate
+    const pmRes = await fetch(
+      `${baseUrl}/api/opspulse/incidents/${encodeURIComponent(inc1Body.incident.id)}/postmortem`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tenantId: 'sre-oncall' }),
+      }
+    );
+    assert.equal(pmRes.status, 200);
+    const pmBody = (await pmRes.json()) as { markdown: string };
+    assert.ok(pmBody.markdown.length > 20);
+  });
 });

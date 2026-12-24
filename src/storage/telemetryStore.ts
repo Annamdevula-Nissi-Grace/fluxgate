@@ -5,6 +5,7 @@ import type { TelemetryRecord, TenantPolicy } from '../types.ts';
 
 export interface MetricsSummary {
   totalRequests: number;
+  liveRequests: number;
   exactCacheHits: number;
   semanticCacheHits: number;
   cacheHitRatePct: number;
@@ -27,15 +28,29 @@ export interface MetricsSummary {
 
 const DEFAULT_TENANTS: TenantPolicy[] = [
   {
+    tenantId: 'sre-oncall',
+    name: 'OpsPulse · SRE On-Call Production',
+    requestsPerMinute: 60,
+    burstCapacity: 15,
+    dailyBudgetUsd: 2.5,
+  },
+  {
+    tenantId: 'customer-support',
+    name: 'OpsPulse · Tier-1 Support Desk',
+    requestsPerMinute: 40,
+    burstCapacity: 10,
+    dailyBudgetUsd: 1.0,
+  },
+  {
     tenantId: 'acme-prod',
-    name: 'Acme SaaS Production',
+    name: 'Acme SaaS Production API',
     requestsPerMinute: 60,
     burstCapacity: 15,
     dailyBudgetUsd: 2.5,
   },
   {
     tenantId: 'startup-free',
-    name: 'Free Tier Sandbox',
+    name: 'Free Tier Sandbox / Webhook Bot',
     requestsPerMinute: 18,
     burstCapacity: 5,
     dailyBudgetUsd: 0.25,
@@ -50,7 +65,7 @@ const DEFAULT_TENANTS: TenantPolicy[] = [
 ];
 
 export class TelemetryStore {
-  private readonly db: DatabaseSync;
+  public readonly db: DatabaseSync;
 
   constructor(dbPath = path.resolve(process.cwd(), 'data', 'fluxgate.db')) {
     if (dbPath !== ':memory:') {
@@ -78,6 +93,7 @@ export class TelemetryStore {
         tenant_id TEXT NOT NULL,
         prompt_preview TEXT NOT NULL,
         provider TEXT NOT NULL,
+        live_mode INTEGER NOT NULL DEFAULT 0,
         outcome TEXT NOT NULL,
         cache_type TEXT NOT NULL,
         similarity REAL NOT NULL,
@@ -94,15 +110,19 @@ export class TelemetryStore {
       CREATE INDEX IF NOT EXISTS idx_logs_tenant_created ON request_logs(tenant_id, created_at);
     `);
 
-    const countRow = this.db.prepare('SELECT COUNT(*) as cnt FROM tenants').get() as { cnt: number };
-    if (countRow.cnt === 0) {
-      const insert = this.db.prepare(`
-        INSERT INTO tenants (tenant_id, name, requests_per_minute, burst_capacity, daily_budget_usd)
-        VALUES (?, ?, ?, ?, ?)
-      `);
-      for (const t of DEFAULT_TENANTS) {
-        insert.run(t.tenantId, t.name, t.requestsPerMinute, t.burstCapacity, t.dailyBudgetUsd);
-      }
+    // Safe migration if older request_logs table existed without live_mode
+    const cols = this.db.prepare("PRAGMA table_info('request_logs')").all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === 'live_mode')) {
+      this.db.exec('ALTER TABLE request_logs ADD COLUMN live_mode INTEGER NOT NULL DEFAULT 0');
+    }
+
+    // Ensure all default enterprise tenants exist
+    const insertIgnore = this.db.prepare(`
+      INSERT OR IGNORE INTO tenants (tenant_id, name, requests_per_minute, burst_capacity, daily_budget_usd)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+    for (const t of DEFAULT_TENANTS) {
+      insertIgnore.run(t.tenantId, t.name, t.requestsPerMinute, t.burstCapacity, t.dailyBudgetUsd);
     }
   }
 
@@ -132,7 +152,6 @@ export class TelemetryStore {
       };
     }
 
-    // Auto-register unknown tenant with conservative defaults
     const fallback: TenantPolicy = {
       tenantId,
       name: `Tenant (${tenantId})`,
@@ -205,16 +224,17 @@ export class TelemetryStore {
     this.db
       .prepare(
         `INSERT INTO request_logs (
-          request_id, tenant_id, prompt_preview, provider, outcome, cache_type,
+          request_id, tenant_id, prompt_preview, provider, live_mode, outcome, cache_type,
           similarity, failover_used, latency_ms, tokens_used, cost_usd, saved_usd,
           status_code, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         rec.requestId,
         rec.tenantId,
         rec.promptPreview,
         rec.provider,
+        rec.liveMode ? 1 : 0,
         rec.outcome,
         rec.cacheType,
         rec.similarity,
@@ -242,6 +262,7 @@ export class TelemetryStore {
       tenantId: String(r.tenant_id),
       promptPreview: String(r.prompt_preview),
       provider: String(r.provider),
+      liveMode: Number(r.live_mode ?? 0) === 1,
       outcome: r.outcome as TelemetryRecord['outcome'],
       cacheType: r.cache_type as TelemetryRecord['cacheType'],
       similarity: Number(r.similarity),
@@ -260,6 +281,7 @@ export class TelemetryStore {
       .prepare(
         `SELECT
           COUNT(*) AS total,
+          SUM(CASE WHEN live_mode = 1 THEN 1 ELSE 0 END) AS live_requests,
           SUM(CASE WHEN cache_type = 'EXACT' THEN 1 ELSE 0 END) AS exact_hits,
           SUM(CASE WHEN cache_type = 'SEMANTIC' THEN 1 ELSE 0 END) AS semantic_hits,
           SUM(CASE WHEN failover_used = 1 THEN 1 ELSE 0 END) AS failovers,
@@ -294,13 +316,13 @@ export class TelemetryStore {
     const totalSaved = Number(agg.total_saved ?? 0);
     const potentialSpend = totalCost + totalSaved;
 
-    // Cache hit rate calculated across eligible non-throttled requests
     const eligible = total - Number(agg.rate_limited ?? 0) - Number(agg.budget_blocked ?? 0);
     const cacheHitRatePct =
       eligible <= 0 ? 0 : Math.round(((exactHits + semanticHits) / eligible) * 1000) / 10;
 
     return {
       totalRequests: total,
+      liveRequests: Number(agg.live_requests ?? 0),
       exactCacheHits: exactHits,
       semanticCacheHits: semanticHits,
       cacheHitRatePct,
