@@ -9,6 +9,7 @@
     "forceConsistentCasingInFileNames": true,
     "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true,
+    "types": ["node"],
     "noEmit": true
   },
   "include": ["src/**/*.ts", "tests/**/*.ts"]

@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node --no-warnings src/server.ts",
     "dev": "node --no-warnings --watch src/server.ts",
+    "typecheck": "tsc --noEmit",
     "test": "node --no-warnings --test tests/*.test.ts"
   },
   "keywords": [
@@ -22,5 +23,9 @@
   "engines": {
     "node": ">=22.6.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
 }

@@ -37,10 +37,12 @@ flowchart LR
 
 ## Quick Start (Live Google Gemini 2.5 in 30 Seconds)
 
-**Prerequisites:** Node.js `>= 22.6` (tested on Node `v24.x`). Zero `npm install` packages required!
+**Prerequisites:** Node.js `>= 22.6` (tested on Node `v24.x`). Zero runtime dependencies (uses `@types/node` + `typescript` for strict IDE typechecking).
 
 ```bash
-# 1. Run all 10 unit & end-to-end HTTP integration tests
+# 1. Install dev type definitions & run strict TypeScript check + all 10 unit/HTTP tests
+npm install
+npm run typecheck
 npm test
 
 # 2. Start OpsPulse + FluxGate on port 4000

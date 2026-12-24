@@ -18,6 +18,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
+          cache: 'npm'
+
+      - name: Install type definitions
+        run: npm ci
+
+      - name: Run strict TypeScript typecheck
+        run: npm run typecheck
 
       - name: Run automated test suite
         run: npm test
